@@ -1,6 +1,6 @@
 {
   "name": "prirustkovy-seznam",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Ex Libris Alma Cloud App for generating printable accession lists from inventory number ranges.",
   "license": "MIT",
   "private": true,
@@ -24,8 +24,6 @@
     "@exlibris/exl-cloudapp-angular-lib": "^2.0.2",
     "@exlibris/exl-cloudapp-base": "^2.0.2",
     "@ngx-translate/core": "16.0.4",
-    "html2canvas": "^1.4.1",
-    "jspdf": "^4.2.1",
     "lodash": "4.17.21",
     "loglevel": "1.9.2",
     "rxjs": "7.8.2",

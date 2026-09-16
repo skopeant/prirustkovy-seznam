@@ -2,9 +2,6 @@ import { Component } from '@angular/core';
 import { CloudAppRestService, CloudAppConfigService } from '@exlibris/exl-cloudapp-angular-lib';
 import { firstValueFrom } from 'rxjs';
 
-import jsPDF from 'jspdf';
-import html2canvas from 'html2canvas';
-
 interface AnalyticsSeed {
   mmsId: string;
   inventoryNumber: string;
@@ -160,7 +157,6 @@ export class MainComponent {
     this.resultMessage = '';
     this.progressMessage = '';
     this.warnings = [];
-    this.clearPdfLink();
     this.items = [];
 
     const from = this.inventoryFrom.trim();
@@ -919,126 +915,105 @@ export class MainComponent {
     return { ok: true, message: '' };
   }
 
-  async createPdf(): Promise<void> {
+  printReport(): void {
     if (this.items.length === 0 || this.creatingPdf) {
       return;
     }
 
     this.errorMessage = '';
-    this.clearPdfLink();
     this.creatingPdf = true;
-    this.progressMessage = 'Vytvářím PDF…';
-
-    let host: HTMLDivElement | null = null;
 
     try {
       const portrait = this.printOrientation === 'portrait';
-      const itemsPerPage = 10;
       const orientation: 'portrait' | 'landscape' =
         portrait ? 'portrait' : 'landscape';
+      const itemsPerPage = 10;
 
       const pageChunks: InventoryItem[][] = [];
       for (let i = 0; i < this.items.length; i += itemsPerPage) {
         pageChunks.push(this.items.slice(i, i + itemsPerPage));
       }
 
-      const pdf = new jsPDF({
-        orientation,
-        unit: 'mm',
-        format: 'a4',
-        compress: true
-      });
-
-      host = document.createElement('div');
-      host.id = 'pdf-render-host';
-      host.style.position = 'fixed';
-      host.style.left = '-20000px';
-      host.style.top = '0';
-      host.style.width = portrait ? '794px' : '1123px';
-      host.style.background = '#fff';
-      host.style.zIndex = '-9999';
-      document.body.appendChild(host);
-
-      for (let pageIndex = 0; pageIndex < pageChunks.length; pageIndex++) {
-        this.progressMessage =
-          `Vytvářím PDF: strana ${pageIndex + 1} / ${pageChunks.length}…`;
-
-        host.innerHTML = this.buildPdfPageHtml(
-          pageChunks[pageIndex],
-          pageIndex + 1,
-          pageChunks.length,
-          orientation
-        );
-
-        await new Promise(resolve => setTimeout(resolve, 50));
-
-        const pageElement = host.querySelector('.pdf-page') as HTMLElement | null;
-        if (!pageElement) {
-          throw new Error('Nepodařilo se vytvořit stránku PDF.');
-        }
-
-        const canvas = await html2canvas(pageElement, {
-          scale: 2,
-          backgroundColor: '#ffffff',
-          useCORS: true,
-          logging: false
-        });
-
-        const imageData = canvas.toDataURL('image/jpeg', 0.93);
-
-        if (pageIndex > 0) {
-          pdf.addPage('a4', orientation);
-        }
-
-        const pageWidth = pdf.internal.pageSize.getWidth();
-        const pageHeight = pdf.internal.pageSize.getHeight();
-
-        pdf.addImage(
-          imageData,
-          'JPEG',
-          0,
-          0,
-          pageWidth,
-          pageHeight,
-          undefined,
-          'FAST'
-        );
+      const printWindow = window.open('', '_blank');
+      if (!printWindow) {
+        throw new Error('Prohlížeč zablokoval otevření tiskového okna.');
       }
 
-      const safeFrom = this.inventoryFrom.trim().replace(/[^A-Za-z0-9._-]+/g, '_');
-      const safeTo = this.inventoryTo.trim().replace(/[^A-Za-z0-9._-]+/g, '_');
-      const layoutSuffix = portrait ? 'na-vysku' : 'na-sirku';
+      const pagesHtml = pageChunks
+        .map((chunk, index) =>
+          this.buildPdfPageHtml(
+            chunk,
+            index + 1,
+            pageChunks.length,
+            orientation
+          )
+        )
+        .join('');
 
-      this.pdfFilename =
-        `prirustkovy-seznam_${safeFrom}_${safeTo}_${layoutSuffix}.pdf`;
+      const pageSize = portrait ? 'A4 portrait' : 'A4 landscape';
 
-      const blob = pdf.output('blob');
-      this.pdfUrl = URL.createObjectURL(blob);
-      this.progressMessage = '';
+      printWindow.document.open();
+      printWindow.document.write(`<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Přírůstkový seznam</title>
+<style>
+  @page { size: ${pageSize}; margin: 0; }
+  html, body { margin: 0; padding: 0; background: #fff; }
+  .screen-only {
+    box-sizing: border-box;
+    max-width: 1123px;
+    margin: 10px auto;
+    padding: 0 12px;
+    text-align: right;
+  }
+  .screen-only button {
+    font: 14px Arial, Helvetica, sans-serif;
+    padding: 7px 14px;
+    cursor: pointer;
+  }
+  .pdf-page {
+    page-break-after: always;
+    break-after: page;
+    margin: 0 auto;
+  }
+  .pdf-page:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  @media print {
+    .screen-only { display: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="screen-only"><button id="print-button" type="button">Tisk</button></div>
+${pagesHtml}
+</body>
+</html>`);
+      printWindow.document.close();
+
+      const printButton = printWindow.document.getElementById('print-button');
+      if (printButton) {
+        printButton.addEventListener('click', () => {
+          printWindow.focus();
+          printWindow.print();
+        });
+      }
+
+      setTimeout(() => printWindow.focus(), 150);
       this.resultMessage =
-        `PDF připraveno (${portrait ? 'na výšku' : 'na šířku'}): ` +
-        `${pageChunks.length} stran, ${this.items.length} jednotek. ` +
-        `Klikněte na „Stáhnout PDF“.`;
+        `Otevřel se náhled tisku (${portrait ? 'na výšku' : 'na šířku'}): ` +
+        `${pageChunks.length} stran, ${this.items.length} jednotek.`;
 
     } catch (e: any) {
-      this.progressMessage = '';
       this.errorMessage =
-        `PDF se nepodařilo vytvořit: ${e?.message || String(e)}`;
+        `Tisk se nepodařilo připravit: ${e?.message || String(e)}`;
       console.error(e);
     } finally {
-      if (host) {
-        host.remove();
-      }
       this.creatingPdf = false;
     }
-  }
-
-  private clearPdfLink(): void {
-    if (this.pdfUrl) {
-      URL.revokeObjectURL(this.pdfUrl);
-    }
-    this.pdfUrl = '';
-    this.pdfFilename = '';
   }
 
   private buildPdfPageHtml(

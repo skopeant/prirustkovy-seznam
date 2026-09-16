@@ -1,4 +1,4 @@
-# Přírůstkový seznam
+# Přírůstkový seznam – Accession List
 
 [English](README.md) | [Česky](README.cs.md)
 
@@ -100,4 +100,8 @@ MIT License. Viz [LICENSE](LICENSE).
 
 ## Verze
 
-2.4.0
+2.4.1
+
+
+
+Tisk nyní otevírá samostatný náhled s tlačítkem **Tisk**; v dialogu prohlížeče lze tisknout nebo uložit jako PDF.

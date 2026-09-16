@@ -20,7 +20,7 @@
   </div>
 
   <div class="config-field">
-    <label for="institutionName">Název instituce v PDF (volitelné)</label>
+    <label for="institutionName">Název instituce v tisku (volitelné)</label>
     <input
       id="institutionName"
       name="institutionName"
@@ -100,7 +100,7 @@
     </div>
 
     <div class="print-format">
-      <span class="print-format-label">Formát PDF:</span>
+      <span class="print-format-label">Formát tisku:</span>
 
       <label>
         <input
@@ -132,31 +132,13 @@
 
       <button
         type="button"
-        (click)="createPdf()"
+        (click)="printReport()"
         [disabled]="loading || creatingPdf || items.length === 0">
-        {{ creatingPdf ? 'Vytvářím PDF…' : 'Vytvořit PDF' }}
+        {{ creatingPdf ? 'Připravuji tisk…' : 'Tisk' }}
       </button>
 
     </div>
-
-    <div
-      *ngIf="pdfUrl"
-      class="download-box">
-
-      <a
-        [href]="pdfUrl"
-        [attr.download]="pdfFilename"
-        class="download-link">
-        Stáhnout PDF
-      </a>
-
-      <div class="download-name">
-        {{ pdfFilename }}
-      </div>
-
-    </div>
-
-    <div
+<div
       *ngIf="progressMessage"
       class="progress">
       {{ progressMessage }}

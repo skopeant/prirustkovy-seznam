@@ -1,4 +1,4 @@
-# Accession List
+# Přírůstkový seznam – Accession List
 
 [English](README.md) | [Česky](README.cs.md)
 
@@ -101,4 +101,8 @@ MIT License. See [LICENSE](LICENSE).
 
 ## Version
 
-2.4.0
+2.4.1
+
+
+
+Printing now opens a browser print preview with a **Print** button; use the browser print dialog to print or save as PDF.

@@ -1,6 +1,8 @@
-# Changelog
+## 2.4.1
 
-All notable changes to this project are documented here.
+- Changed the application title to the bilingual form **Přírůstkový seznam – Accession List**.
+- Replaced generated/downloaded PDF output with a browser print preview using the standard **Print** button; the browser dialog can still save as PDF.
+- Landscape/portrait selection and 10 records per page are preserved.
 
 ## [2.4.0] - 2026-09-09
 
