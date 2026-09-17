@@ -100,8 +100,21 @@ MIT License. Viz [LICENSE](LICENSE).
 
 ## Verze
 
-2.4.1
+2.5.0
 
 
 
 Tisk nyní otevírá samostatný náhled s tlačítkem **Tisk**; v dialogu prohlížeče lze tisknout nebo uložit jako PDF.
+
+
+### Verze 2.5.0
+
+- Přidán přepínač zdroje mezi **SRU** a **Alma Analytics**.
+- **SRU je výchozí** a nevyžaduje Analytics report.
+- Index přírůstkového čísla se zjistí z odpovědi SRU Explain dané instituce.
+- Autentizované SRU používá Ex Libris generic Cloud App proxy; anonymní SRU se volá přímo.
+- Analytics zůstává jako alternativa.
+
+
+
+Vyhledávání rozsahu přes SRU používá každé celé požadované přírůstkové číslo s koncovou `*` a výrazy sdružuje do dávek pomocí `OR`. Funguje to i přes hranice číselných řad, například `20259999–20260010`.

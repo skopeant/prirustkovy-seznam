@@ -1,3 +1,15 @@
+## 2.5.0
+
+- Added a selectable source: **SRU** or **Alma Analytics**.
+- **SRU is now the default source**, so institutions do not need to create a dedicated Analytics report.
+- Added automatic discovery of the institution's Inventory Number SRU index via SRU Explain.
+- Added authenticated SRU support through the Ex Libris generic Cloud App proxy using `X-Proxy-Auth`.
+- SRU range searches use each complete requested inventory number with a trailing `*`, batched with `OR`.
+- Exact requested inventory numbers are verified through the Alma REST API after SRU retrieval.
+- Analytics remains available as an alternative and keeps the existing prompted-report workflow.
+- Existing REST-based item, bibliographic and acquisition enrichment is retained.
+- Browser print workflow remains unchanged.
+
 ## 2.4.1
 
 - Changed the application title to the bilingual form **Přírůstkový seznam – Accession List**.

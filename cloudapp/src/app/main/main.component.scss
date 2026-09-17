@@ -186,3 +186,7 @@
   border: 1px solid #b7b7b7;
   background: #f7f7f7;
 }
+
+.source-switch { display:flex; gap:18px; flex-wrap:wrap; margin-top:6px; }
+.source-switch label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+.source-info { margin:12px 0; font-size:13px; }

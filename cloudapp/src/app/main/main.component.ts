@@ -1,11 +1,14 @@
+import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Component } from '@angular/core';
-import { CloudAppRestService, CloudAppConfigService } from '@exlibris/exl-cloudapp-angular-lib';
+import { CloudAppRestService, CloudAppConfigService, CloudAppEventsService } from '@exlibris/exl-cloudapp-angular-lib';
 import { firstValueFrom } from 'rxjs';
 
 interface AnalyticsSeed {
   mmsId: string;
   inventoryNumber: string;
 }
+
+type SourceMode = 'sru' | 'analytics';
 
 interface BibRecord {
   mmsId: string;
@@ -72,8 +75,12 @@ export class MainComponent {
   // přepnout na kompaktní variantu A4 na výšku.
   printOrientation: 'landscape' | 'portrait' = 'landscape';
 
-  // Institucionální konfigurace. Ukládá se v Alma CloudAppConfigService,
-  // není tedy součástí zdrojového kódu a každá instituce si nastaví vlastní hodnoty.
+  // Institucionální konfigurace. SRU je výchozí zdroj vyhledání.
+  // Analytics zůstává jako volitelná alternativní cesta.
+  sourceMode: SourceMode = 'sru';
+  sruUrl = '';
+  sruUsername = '';
+  sruPassword = '';
   analyticsReportPath = '';
   institutionName = '';
   configurationLoaded = false;
@@ -81,25 +88,40 @@ export class MainComponent {
   configurationMessage = '';
   configurationError = '';
 
+  private almaUrl = '';
+  private instCode = '';
+  private sruBaseUrl = '';
+  private sruInventoryIndex = '';
+  private readonly sruPatternBatchSize = 20;
+
   constructor(
     private restService: CloudAppRestService,
-    private configService: CloudAppConfigService
+    private configService: CloudAppConfigService,
+    private eventsService: CloudAppEventsService,
+    private http: HttpClient
   ) {
   }
 
-  ngOnInit(): void {
-    this.configService.get().subscribe({
-      next: (config: any) => {
-        this.analyticsReportPath = String(config?.analyticsReportPath || '').trim();
-        this.institutionName = String(config?.institutionName || '').trim();
-        this.configurationLoaded = true;
-      },
-      error: (error: any) => {
-        console.error('Configuration load error:', error);
-        this.configurationLoaded = true;
-        this.configurationError = 'Nepodařilo se načíst konfiguraci aplikace.';
-      }
-    });
+  async ngOnInit(): Promise<void> {
+    try {
+      const init: any = await firstValueFrom(this.eventsService.getInitData());
+      this.instCode = String(init?.instCode || '').trim();
+      this.almaUrl = String(init?.urls?.alma || '').trim();
+
+      const config: any = await firstValueFrom(this.configService.get());
+      this.sourceMode = config?.sourceMode === 'analytics' ? 'analytics' : 'sru';
+      this.sruUrl = String(config?.sruUrl || '').trim();
+      this.sruUsername = String(config?.sruUsername || '').trim();
+      this.sruPassword = String(config?.sruPassword || '');
+      this.analyticsReportPath = String(config?.analyticsReportPath || '').trim();
+      this.institutionName = String(config?.institutionName || '').trim();
+      this.sruBaseUrl = this.resolveSruBaseUrl(this.sruUrl);
+      this.configurationLoaded = true;
+    } catch (error: any) {
+      console.error('Configuration load error:', error);
+      this.configurationLoaded = true;
+      this.configurationError = 'Nepodařilo se načíst konfiguraci aplikace.';
+    }
   }
 
   get configMode(): boolean {
@@ -107,42 +129,61 @@ export class MainComponent {
   }
 
   get isConfigured(): boolean {
-    return !!this.analyticsReportPath.trim();
+    if (this.sourceMode === 'analytics') {
+      return !!this.analyticsReportPath.trim();
+    }
+    return !!this.instCode && !!this.almaUrl;
   }
 
   async saveConfiguration(): Promise<void> {
     this.configurationMessage = '';
     this.configurationError = '';
 
+    const sourceMode: SourceMode = this.sourceMode === 'analytics' ? 'analytics' : 'sru';
+    const sruUrl = this.sruUrl.trim();
+    const sruUsername = this.sruUsername.trim();
+    const sruPassword = this.sruPassword;
     const analyticsReportPath = this.analyticsReportPath.trim();
     const institutionName = this.institutionName.trim();
 
-    if (!analyticsReportPath) {
-      this.configurationError = 'Vyplňte cestu k Analytics reportu.';
-      return;
+    if (sourceMode === 'analytics') {
+      if (!analyticsReportPath) {
+        this.configurationError = 'Vyplňte cestu k Analytics reportu.';
+        return;
+      }
+      if (!analyticsReportPath.startsWith('/shared/')) {
+        this.configurationError = 'Cesta k Analytics reportu musí začínat /shared/.';
+        return;
+      }
     }
 
-    if (!analyticsReportPath.startsWith('/shared/')) {
-      this.configurationError = 'Cesta k Analytics reportu musí začínat /shared/.';
+    if (sourceMode === 'sru' && ((sruUsername && !sruPassword) || (!sruUsername && sruPassword))) {
+      this.configurationError = 'Pro autentizované SRU vyplňte uživatelské jméno i heslo.';
       return;
     }
 
     this.configurationSaving = true;
-
     try {
-      await firstValueFrom(
-        this.configService.set({
-          analyticsReportPath,
-          institutionName
-        })
-      );
+      await firstValueFrom(this.configService.set({
+        sourceMode,
+        sruUrl,
+        sruUsername,
+        sruPassword,
+        analyticsReportPath,
+        institutionName
+      }));
+      this.sourceMode = sourceMode;
+      this.sruUrl = sruUrl;
+      this.sruUsername = sruUsername;
+      this.sruPassword = sruPassword;
       this.analyticsReportPath = analyticsReportPath;
       this.institutionName = institutionName;
+      this.sruBaseUrl = this.resolveSruBaseUrl(sruUrl);
+      this.sruInventoryIndex = '';
       this.configurationMessage = 'Nastavení bylo uloženo pro celou instituci.';
     } catch (e: any) {
       console.error('Configuration save error:', e);
-      this.configurationError =
-        e?.message || 'Nastavení se nepodařilo uložit.';
+      this.configurationError = e?.message || 'Nastavení se nepodařilo uložit.';
     } finally {
       this.configurationSaving = false;
     }
@@ -168,8 +209,9 @@ export class MainComponent {
     }
 
     if (!this.isConfigured) {
-      this.errorMessage =
-        'Aplikace není nakonfigurována. Správce instituce musí v konfiguraci nastavit cestu k Analytics reportu.';
+      this.errorMessage = this.sourceMode === 'analytics'
+        ? 'Pro zdroj Analytics nastavte v konfiguraci cestu k reportu.'
+        : 'SRU nelze inicializovat. Zkontrolujte konfiguraci aplikace a SRU integration profile.';
       return;
     }
 
@@ -183,9 +225,13 @@ export class MainComponent {
     this.loading = true;
 
     try {
-      this.progressMessage = 'Vyhledávám rozsah v Alma Analytics…';
+      this.progressMessage = this.sourceMode === 'sru'
+        ? 'Vyhledávám rozsah přes Alma SRU…'
+        : 'Vyhledávám rozsah v Alma Analytics…';
 
-      const seeds = await this.loadAnalyticsSeeds(from, to);
+      const seeds = this.sourceMode === 'sru'
+        ? await this.loadSruSeeds(from, to)
+        : await this.loadAnalyticsSeeds(from, to);
 
       if (seeds.length === 0) {
         this.progressMessage = '';
@@ -294,7 +340,7 @@ export class MainComponent {
 
       if (missing > 0) {
         this.warnings.push(
-          `Analytics vrátil ${seeds.length} řádků, ale přes REST bylo nalezeno ${this.items.length} odpovídajících jednotek.`
+          `${this.sourceMode === 'sru' ? 'SRU' : 'Analytics'} vrátilo ${seeds.length} vazeb, ale přes REST bylo nalezeno ${this.items.length} odpovídajících jednotek.`
         );
       }
 
@@ -305,6 +351,215 @@ export class MainComponent {
     } finally {
       this.loading = false;
     }
+  }
+
+  private async loadSruSeeds(from: string, to: string): Promise<AnalyticsSeed[]> {
+    this.sruBaseUrl = this.resolveSruBaseUrl(this.sruUrl);
+    if (!this.sruInventoryIndex) {
+      this.progressMessage = 'Zjišťuji SRU index pro přírůstkové číslo…';
+      this.sruInventoryIndex = await this.detectSruInventoryIndex();
+    }
+
+    const wantedNumbers = this.generateInventoryNumbers(from, to);
+    const wantedSet = new Set(wantedNumbers);
+    const wildcardPatterns = wantedNumbers.map(value => `${value}*`);
+    const mmsIds = new Set<string>();
+    const batches = this.chunk(
+      wildcardPatterns,
+      this.sruPatternBatchSize
+    );
+
+    console.debug('SRU inventory wildcard patterns:', wildcardPatterns);
+
+    for (let i = 0; i < batches.length; i++) {
+      this.progressMessage =
+        `Vyhledávám přes SRU ${i + 1} / ${batches.length}…`;
+      const batchIds = await this.searchSruInventoryBatch(batches[i]);
+      batchIds.forEach(id => mmsIds.add(id));
+    }
+
+    const seeds = new Map<string, AnalyticsSeed>();
+    const ids = Array.from(mmsIds);
+    for (let i = 0; i < ids.length; i++) {
+      this.progressMessage = `Ověřuji přírůstková čísla přes REST ${i + 1} / ${ids.length}…`;
+      const mmsId = ids[i];
+      const response = await this.loadRawItemsForMms(mmsId);
+      const itemList = Array.isArray(response?.item) ? response.item : response?.item ? [response.item] : [];
+      for (const item of itemList) {
+        const inventoryNumber = String(item?.item_data?.inventory_number || '').trim();
+        if (!inventoryNumber || !wantedSet.has(inventoryNumber)) continue;
+        seeds.set(`${mmsId}|${inventoryNumber}`, { mmsId, inventoryNumber });
+      }
+    }
+    return Array.from(seeds.values());
+  }
+
+  private async detectSruInventoryIndex(): Promise<string> {
+    const url = this.buildSruUrl({ version: '1.2', operation: 'explain' });
+    let xmlText: string;
+    try {
+      xmlText = await this.getSruText(url);
+    } catch {
+      throw new Error('Nelze použít Alma SRU. Zkontrolujte SRU integration profile a přístupové údaje.');
+    }
+
+    const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) throw new Error('SRU Explain nevrátil platné XML.');
+
+    const candidates: Array<{ name: string; title: string }> = [];
+    for (const indexEl of Array.from(doc.getElementsByTagNameNS('*', 'index'))) {
+      const title = Array.from(indexEl.getElementsByTagNameNS('*', 'title')).map(x => (x.textContent || '').trim()).filter(Boolean).join(' ');
+      for (const nameEl of Array.from(indexEl.getElementsByTagNameNS('*', 'name'))) {
+        const rawName = (nameEl.textContent || '').trim();
+        if (!rawName) continue;
+        const set = (nameEl.getAttribute('set') || '').trim();
+        const name = set && !rawName.includes('.') ? `${set}.${rawName}` : rawName;
+        candidates.push({ name, title });
+      }
+    }
+
+    const ranked = candidates.map(c => {
+      const blob = `${c.name} ${c.title}`.toLowerCase().replace(/[^a-z0-9]/g, '');
+      let score = 0;
+      if (blob.includes('inventorynumber')) score += 100;
+      if (blob.includes('inventory')) score += 40;
+      if (blob.includes('number')) score += 25;
+      if (blob.includes('accession')) score += 20;
+      if (blob.includes('item')) score += 10;
+      return { ...c, score };
+    }).filter(c => c.score >= 60).sort((a, b) => b.score - a.score);
+
+    if (ranked.length) return ranked[0].name;
+
+    const fallbacks = ['alma.inventoryNumber','alma.inventory_number','alma.itemInventoryNumber','alma.item_inventory_number'];
+    for (const fallback of fallbacks) {
+      const found = candidates.find(c => c.name.toLowerCase() === fallback.toLowerCase());
+      if (found) return found.name;
+    }
+
+    console.warn('SRU indexes returned by Explain:', candidates);
+    throw new Error('V SRU Explain nebyl nalezen index pro Inventory Number.');
+  }
+
+  private async searchSruInventoryBatch(patterns: string[]): Promise<string[]> {
+    // Alma's Inventory Number index supports wildcard searches with the
+    // standard CQL '=' relation. Exact relation '==' is not supported
+    // by this index in some Alma institutions (diagnostic 200840).
+    const terms = patterns.map(
+      value =>
+        `${this.sruInventoryIndex} = "${this.escapeCql(value)}"`
+    );
+    const query = terms.length === 1 ? terms[0] : `(${terms.join(' or ')})`;
+    const result = new Set<string>();
+    let startRecord = 1;
+    let total = 0;
+    let first = true;
+
+    while (first || startRecord <= total) {
+      first = false;
+      const url = this.buildSruUrl({
+        version: '1.2', operation: 'searchRetrieve', recordSchema: 'marcxml', query,
+        startRecord: String(startRecord), maximumRecords: '100'
+      });
+      const xmlText = await this.getSruText(url);
+      const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+      if (doc.getElementsByTagName('parsererror').length) throw new Error('SRU searchRetrieve nevrátil platné XML.');
+      const diagnostics = Array.from(doc.getElementsByTagNameNS('*', 'diagnostic'));
+      if (diagnostics.length) {
+        const message = diagnostics.map(x => (x.textContent || '').trim()).filter(Boolean).join(' ');
+        throw new Error(message || 'SRU odmítlo dotaz na přírůstková čísla.');
+      }
+      if (startRecord === 1) {
+        const numberEl = doc.getElementsByTagNameNS('*', 'numberOfRecords')[0];
+        total = Number(numberEl?.textContent || '0') || 0;
+      }
+      for (const field of Array.from(doc.getElementsByTagNameNS('*', 'controlfield'))) {
+        if ((field.getAttribute('tag') || '') !== '001') continue;
+        const mmsId = (field.textContent || '').trim();
+        if (mmsId) result.add(mmsId);
+      }
+      startRecord += 100;
+      if (!total || startRecord > total) break;
+    }
+    return Array.from(result);
+  }
+
+  private generateInventoryNumbers(from: string, to: string): string[] {
+    const fromMatch = from.match(/^(.*?)(\d+)$/);
+    const toMatch = to.match(/^(.*?)(\d+)$/);
+    if (!fromMatch || !toMatch) return [];
+    const prefix = fromMatch[1];
+    const width = fromMatch[2].length;
+    const fromNumber = Number(fromMatch[2]);
+    const toNumber = Number(toMatch[2]);
+    const result: string[] = [];
+    for (let value = fromNumber; value <= toNumber; value++) result.push(prefix + String(value).padStart(width, '0'));
+    return result;
+  }
+
+  private async getSruText(url: string): Promise<string> {
+    if ((this.sruUsername && !this.sruPassword) || (!this.sruUsername && this.sruPassword)) {
+      throw new Error('Pro autentizované SRU musí být vyplněno uživatelské jméno i heslo.');
+    }
+    try {
+      if (this.sruUsername && this.sruPassword) {
+        const target = new URL(url);
+        const proxyUrl = `https://api.exldevnetwork.net/proxy${target.pathname}${target.search}`;
+        const cloudAppToken = await firstValueFrom(this.eventsService.getAuthToken());
+        return await firstValueFrom(this.http.get(proxyUrl, {
+          responseType: 'text' as const,
+          headers: new HttpHeaders({
+            'X-Proxy-Host': target.host,
+            'Authorization': `Bearer ${cloudAppToken}`,
+            'X-Proxy-Auth': this.basicAuthorization(this.sruUsername, this.sruPassword),
+            'Accept': 'application/xml,text/xml,*/*'
+          })
+        }));
+      }
+      return await firstValueFrom(this.http.get(url, { responseType: 'text' as const }));
+    } catch (e: any) {
+      if (e?.status === 401 || e?.status === 403 || e?.status === 407) {
+        throw new Error('SRU odmítlo přihlášení. Zkontrolujte uživatelské jméno a heslo.');
+      }
+      throw e;
+    }
+  }
+
+  private basicAuthorization(username: string, password: string): string {
+    const bytes = new TextEncoder().encode(`${username}:${password}`);
+    let binary = '';
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return `Basic ${btoa(binary)}`;
+  }
+
+  private resolveSruBaseUrl(configuredUrl: string): string {
+    const value = String(configuredUrl || '').trim();
+    if (value) {
+      if (value.startsWith('/')) {
+        if (!this.almaUrl) throw new Error('Nelze vyhodnotit relativní SRU URL bez Alma URL.');
+        return new URL(value, this.almaUrl).toString();
+      }
+      return value;
+    }
+    if (!this.almaUrl || !this.instCode) return '';
+    return new URL(`/view/sru/${encodeURIComponent(this.instCode)}`, this.almaUrl).toString();
+  }
+
+  private buildSruUrl(params: Record<string, string>): string {
+    if (!this.sruBaseUrl) throw new Error('SRU URL není nastavena.');
+    const url = new URL(this.sruBaseUrl);
+    for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+    return url.toString();
+  }
+
+  private escapeCql(value: string): string {
+    return String(value || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  }
+
+  private chunk<T>(items: T[], size: number): T[][] {
+    const result: T[][] = [];
+    for (let i = 0; i < items.length; i += size) result.push(items.slice(i, i + size));
+    return result;
   }
 
   private async loadAnalyticsSeeds(
@@ -657,7 +912,7 @@ export class MainComponent {
     }
 
     this.warnings.push(
-      `${seed.inventoryNumber}: Analytics vrátil MMS ${seed.mmsId}, ale jednotka s tímto přírůstkovým číslem nebyla v REST odpovědi nalezena.`
+      `${seed.inventoryNumber}: zdroj vrátil MMS ${seed.mmsId}, ale jednotka s tímto přírůstkovým číslem nebyla v REST odpovědi nalezena.`
     );
   }
 

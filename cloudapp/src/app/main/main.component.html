@@ -1,48 +1,35 @@
 <div *ngIf="configMode" class="config-shell">
   <h1>Nastavení aplikace</h1>
-
-  <p>
-    Toto nastavení platí pro celou instituci. Analytics report musí být
-    uložen ve sdílené složce a musí obsahovat pouze MMS ID a Inventory Number;
-    filtr Inventory Number musí být nastaven jako Is Prompted / obsahuje výzvu.
-  </p>
+  <p>Vyberte zdroj pro nalezení MMS ID podle přírůstkových čísel. SRU je výchozí a nevyžaduje Analytics report.</p>
 
   <div class="config-field">
-    <label for="analyticsReportPath">Cesta k Analytics reportu</label>
-    <input
-      id="analyticsReportPath"
-      name="analyticsReportPath"
-      type="text"
-      [(ngModel)]="analyticsReportPath"
-      autocomplete="off"
-      placeholder="/shared/Institution/CloudApp/prirustkovy-seznam">
-    <div class="field-help">Např. /shared/Název instituce/CloudApp/prirustkovy-seznam</div>
+    <label>Zdroj vyhledávání</label>
+    <div class="source-switch">
+      <label><input type="radio" name="sourceMode" value="sru" [(ngModel)]="sourceMode"> SRU</label>
+      <label><input type="radio" name="sourceMode" value="analytics" [(ngModel)]="sourceMode"> Alma Analytics</label>
+    </div>
   </div>
 
-  <div class="config-field">
-    <label for="institutionName">Název instituce v tisku (volitelné)</label>
-    <input
-      id="institutionName"
-      name="institutionName"
-      type="text"
-      [(ngModel)]="institutionName"
-      autocomplete="off"
-      placeholder="např. České vysoké učení technické v Praze">
-  </div>
+  <ng-container *ngIf="sourceMode === 'sru'">
+    <div class="config-field">
+      <label for="sruUrl">SRU URL (volitelné)</label>
+      <input id="sruUrl" name="sruUrl" type="text" [(ngModel)]="sruUrl" autocomplete="off" placeholder="/view/sru/INSTITUTION_CODE">
+      <div class="field-help">Pokud zůstane prázdné, použije se automaticky /view/sru/&lt;kód instituce&gt;.</div>
+    </div>
+    <div class="config-field"><label for="sruUsername">SRU uživatelské jméno (volitelné)</label><input id="sruUsername" name="sruUsername" type="text" [(ngModel)]="sruUsername" autocomplete="off"></div>
+    <div class="config-field"><label for="sruPassword">SRU heslo (volitelné)</label><input id="sruPassword" name="sruPassword" type="password" [(ngModel)]="sruPassword" autocomplete="new-password"><div class="field-help">Autentizované SRU používá v publikované Cloud App Ex Libris generic proxy.</div></div>
+  </ng-container>
 
-  <div class="button-row">
-    <button
-      type="button"
-      (click)="saveConfiguration()"
-      [disabled]="configurationSaving">
-      {{ configurationSaving ? 'Ukládám…' : 'Uložit nastavení' }}
-    </button>
+  <ng-container *ngIf="sourceMode === 'analytics'">
+    <div class="config-field">
+      <label for="analyticsReportPath">Cesta k Analytics reportu</label>
+      <input id="analyticsReportPath" name="analyticsReportPath" type="text" [(ngModel)]="analyticsReportPath" autocomplete="off" placeholder="/shared/Institution/CloudApp/prirustkovy-seznam">
+      <div class="field-help">Report musí obsahovat MMS ID a Inventory Number a filtr Inventory Number musí být Is Prompted.</div>
+    </div>
+  </ng-container>
 
-    <button type="button" (click)="goToMain()">
-      Zpět na aplikaci
-    </button>
-  </div>
-
+  <div class="config-field"><label for="institutionName">Název instituce v tisku (volitelné)</label><input id="institutionName" name="institutionName" type="text" [(ngModel)]="institutionName" autocomplete="off" placeholder="např. České vysoké učení technické v Praze"></div>
+  <div class="button-row"><button type="button" (click)="saveConfiguration()" [disabled]="configurationSaving">{{ configurationSaving ? 'Ukládám…' : 'Uložit nastavení' }}</button><button type="button" (click)="goToMain()">Zpět na aplikaci</button></div>
   <div *ngIf="configurationMessage" class="result">{{ configurationMessage }}</div>
   <div *ngIf="configurationError" class="error">{{ configurationError }}</div>
 </div>
@@ -59,9 +46,8 @@
       Maximální rozsah je 1000 čísel.
     </p>
 
-    <div *ngIf="configurationLoaded && !isConfigured" class="config-warning">
-      Aplikace zatím není nakonfigurována. Správce instituce musí v menu aplikace otevřít Konfiguraci a nastavit cestu k Analytics reportu.
-    </div>
+    <div *ngIf="configurationLoaded && !isConfigured" class="config-warning">Aplikace zatím není pro vybraný zdroj nakonfigurována. Otevřete Konfiguraci aplikace a zkontrolujte nastavení.</div>
+    <div *ngIf="configurationLoaded && isConfigured" class="source-info">Zdroj vyhledávání: <strong>{{ sourceMode === 'sru' ? 'SRU' : 'Alma Analytics' }}</strong></div>
 
     <div class="form-row">
 

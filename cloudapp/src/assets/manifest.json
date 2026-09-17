@@ -35,7 +35,10 @@
          "downloads": true,
          "popups": true,
          "popups-to-escape-sandbox": true
-      }
+      },
+      "connectSrc": [
+         "https://api.exldevnetwork.net"
+      ]
    },
    "relevantForInst": [
       "420CARDS_CVUT"
@@ -43,11 +46,11 @@
    "description": [
       {
          "lang": "en",
-         "text": "Creates printable accession lists from a range of inventory numbers using an institution-configured Alma Analytics report and Alma APIs. Requires the Analytics Administrator role."
+         "text": "Creates printable accession lists from inventory number ranges. SRU is the default search source; Alma Analytics can be selected as an alternative. Item, bibliographic and acquisition details are retrieved through Alma APIs."
       },
       {
          "lang": "cs",
-         "text": "Vytváří tisknutelné přírůstkové seznamy z rozsahu přírůstkových čísel pomocí institucí nastaveného reportu Alma Analytics a Alma API. Vyžaduje roli Analytics Administrator."
+         "text": "Vytváří tisknutelné přírůstkové seznamy z rozsahu přírůstkových čísel. Výchozím zdrojem vyhledávání je SRU; Alma Analytics lze zvolit jako alternativu. Jednotkové, bibliografické a akviziční údaje se načítají přes Alma API."
       }
    ]
 }

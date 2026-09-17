@@ -101,8 +101,21 @@ MIT License. See [LICENSE](LICENSE).
 
 ## Version
 
-2.4.1
+2.5.0
 
 
 
 Printing now opens a browser print preview with a **Print** button; use the browser print dialog to print or save as PDF.
+
+
+### Version 2.5.0
+
+- Added a source switch between **SRU** and **Alma Analytics**.
+- **SRU is the default** and does not require an Analytics report.
+- The Inventory Number SRU index is discovered from the institution's Explain response.
+- Authenticated SRU uses the Ex Libris generic Cloud App proxy; anonymous SRU is called directly.
+- Analytics remains available as an alternative.
+
+
+
+SRU range searching uses each complete requested inventory number with a trailing `*`, batched with `OR`. This also works across numbering boundaries such as `20259999–20260010`.
