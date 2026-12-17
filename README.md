@@ -8,6 +8,10 @@ The application is currently restricted to the Czech Technical University in Pra
 
 ## Features
 
+- Location choices display their codes in parentheses. A running range load can be cancelled and started again.
+
+- Since 2.6.0, optional library and physical location filters are available before and after loading. Select a library before selecting a location. With no filters, the entire range is printed. Changing filters does not reload items. If configuration lookups fail, options are derived from retrieved items. Print headers include the loaded range and selected filters.
+
 - selectable landscape or portrait A4 PDF
 - journal and serial descriptions include the ISSN from MARC 022 when available
 
@@ -101,7 +105,7 @@ MIT License. See [LICENSE](LICENSE).
 
 ## Version
 
-2.5.0
+2.6.1
 
 
 

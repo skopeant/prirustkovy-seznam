@@ -85,6 +85,26 @@
 
     </div>
 
+    <div class="form-row filters-row">
+      <div class="field">
+        <label for="libraryFilter">Knihovna</label>
+        <select id="libraryFilter" [ngModel]="selectedLibrary" (ngModelChange)="changeLibrary($event)" [disabled]="loading || creatingPdf || filtersLoading">
+          <option value="">Všechny knihovny</option>
+          <option *ngFor="let lib of libraries" [value]="lib.code">{{ lib.label }}</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="locationFilter">Sbírka</label>
+        <select id="locationFilter" [ngModel]="selectedLocation" (ngModelChange)="selectedLocation = $event; applyFilters()" [disabled]="!selectedLibrary || loading || creatingPdf || filtersLoading">
+          <option value="">Všechny sbírky</option>
+          <option *ngFor="let loc of locations" [value]="loc.code">{{ locationOptionLabel(loc) }}</option>
+        </select>
+      </div>
+    </div>
+    <div class="field-help">Filtry lze změnit před i po načtení. Pro výběr sbírky nejprve zvolte knihovnu.</div>
+    <div *ngIf="filtersLoading" class="field-help">Načítám knihovny a sbírky…</div>
+    <div *ngIf="filterWarning" class="field-help">{{ filterWarning }}</div>
+
     <div class="print-format">
       <span class="print-format-label">Formát tisku:</span>
 
@@ -110,16 +130,24 @@
     <div class="button-row">
 
       <button
+        *ngIf="!loading"
         type="button"
         (click)="loadRange()"
-        [disabled]="loading || creatingPdf">
-        {{ loading ? 'Načítám…' : 'Načíst' }}
+        [disabled]="creatingPdf || filtersLoading">
+        Načíst
+      </button>
+
+      <button
+        *ngIf="loading"
+        type="button"
+        (click)="cancelLoad()">
+        Zrušit načítání
       </button>
 
       <button
         type="button"
         (click)="printReport()"
-        [disabled]="loading || creatingPdf || items.length === 0">
+        [disabled]="loading || creatingPdf || filtersLoading || items.length === 0">
         {{ creatingPdf ? 'Připravuji tisk…' : 'Tisk' }}
       </button>
 
@@ -161,13 +189,14 @@
   </div>
 
   <div
-    *ngIf="items.length > 0"
+    *ngIf="rangeLoaded && items.length > 0 && !loading"
     class="report">
 
     <div class="report-header">
       <h2>Přírůstkový seznam</h2>
       <div class="report-range">
-        {{ inventoryFrom }} – {{ inventoryTo }}
+        {{ loadedFrom }} – {{ loadedTo }}
+        <div *ngIf="filterLabel">{{ filterLabel }}</div>
       </div>
     </div>
 

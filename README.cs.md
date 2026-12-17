@@ -8,6 +8,10 @@ Aplikace je v současnosti omezena na České vysoké učení technické v Praze
 
 ## Funkce
 
+- Sbírky se zobrazují s kódem v závorce. Probíhající načítání lze zrušit a znovu spustit.
+
+- Od verze 2.6.0 lze před i po načtení filtrovat podle knihovny a sbírky. Sbírka se vybírá po knihovně. Bez filtrů se tiskne celý rozsah. Změna filtru nevyžaduje nové načtení jednotek. Pokud nejsou číselníky dostupné, filtry se doplní z načtených jednotek. Tisk obsahuje skutečně načtený rozsah a vybrané filtry.
+
 - vyhledání podle rozsahu přírůstkových čísel (`OD` / `DO`)
 - použití institucí nastaveného reportu Alma Analytics pro nalezení odpovídajících záznamů
 - načtení dalších bibliografických údajů, údajů o jednotkách a akvizici prostřednictvím Alma REST API
@@ -100,7 +104,7 @@ MIT License. Viz [LICENSE](LICENSE).
 
 ## Verze
 
-2.5.0
+2.6.1
 
 
 

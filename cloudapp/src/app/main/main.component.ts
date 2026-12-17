@@ -1,7 +1,7 @@
 import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Component } from '@angular/core';
 import { CloudAppRestService, CloudAppConfigService, CloudAppEventsService } from '@exlibris/exl-cloudapp-angular-lib';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, Observable, Subject, takeUntil } from 'rxjs';
 
 interface AnalyticsSeed {
   mmsId: string;
@@ -20,7 +20,13 @@ interface BibRecord {
   isSerial: boolean;
 }
 
+interface FilterOption { code: string; label: string; }
+interface RangeRun { cancel$: Subject<void>; }
+
 interface InventoryItem {
+  libraryCode: string;
+  libraryName: string;
+  locationCode: string;
   inventoryNumber: string;
   callNumber: string;
   location: string;
@@ -67,6 +73,113 @@ export class MainComponent {
 
   warnings: string[] = [];
   items: InventoryItem[] = [];
+  allItems: InventoryItem[] = [];
+  libraries: FilterOption[] = [];
+  locations: FilterOption[] = [];
+  selectedLibrary = '';
+  selectedLocation = '';
+  filtersLoading = false;
+  filterWarning = '';
+  loadedFrom = '';
+  loadedTo = '';
+  rangeLoaded = false;
+  private locationRequest = 0;
+  private activeRun: RangeRun | null = null;
+
+  locationOptionLabel(option: FilterOption): string {
+    return option.label === option.code || option.label.endsWith('(' + option.code + ')')
+      ? option.label : option.label + ' (' + option.code + ')';
+  }
+
+  private assertActive(run: RangeRun): void {
+    if (this.activeRun !== run) throw new Error('Načítání bylo zrušeno.');
+  }
+
+  private async rangeValue<T>(run: RangeRun, source: Observable<T>): Promise<T> {
+    this.assertActive(run);
+    const value = await firstValueFrom(source.pipe(takeUntil(run.cancel$)));
+    this.assertActive(run);
+    return value;
+  }
+
+  cancelLoad(): void {
+    const run = this.activeRun;
+    if (!run) return;
+    // Invalidate before notifying subscribers, so late results cannot change the UI.
+    this.activeRun = null;
+    run.cancel$.next();
+    run.cancel$.complete();
+    this.loading = false;
+    this.items = [];
+    this.allItems = [];
+    this.rangeLoaded = false;
+    this.progressMessage = '';
+    this.errorMessage = '';
+    this.warnings = [];
+    this.resultMessage = 'Načítání bylo zrušeno. Stiskněte Načíst pro nový pokus.';
+  }
+
+  private code(value: any): string {
+    return String(value?.value ?? value?.code ?? value ?? '').trim();
+  }
+
+  private options(rows: any[]): FilterOption[] {
+    return rows.map(row => ({ code: this.code(row.code), label: String(row.name || row.description || row.desc || this.code(row.code)) }))
+      .filter(row => !!row.code).sort((a, b) => a.label.localeCompare(b.label, 'cs'));
+  }
+
+  private mergeOptions(first: FilterOption[], second: FilterOption[]): FilterOption[] {
+    const map = new Map<string, FilterOption>();
+    [...second, ...first].forEach(option => { if (option.code) map.set(option.code, option); });
+    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label, 'cs'));
+  }
+
+  async loadLibraries(): Promise<void> {
+    this.filtersLoading = true;
+    try {
+      const response = await firstValueFrom(this.restService.call<any>('/almaws/v1/conf/libraries?format=json'));
+      this.libraries = this.options(response?.library || []);
+    } catch (e) {
+      this.filterWarning = 'Číselník knihoven není dostupný. Po načtení rozsahu lze filtrovat podle nalezených jednotek.';
+    } finally { this.filtersLoading = false; }
+  }
+
+  async changeLibrary(code: string): Promise<void> {
+    this.selectedLibrary = code;
+    this.selectedLocation = '';
+    this.locations = [];
+    this.applyFilters();
+    const request = ++this.locationRequest;
+    this.filtersLoading = !!code;
+    if (!code) return;
+    try {
+      const response = await firstValueFrom(this.restService.call<any>(`/almaws/v1/conf/libraries/${encodeURIComponent(code)}/locations?format=json`));
+      if (request === this.locationRequest) this.locations = this.options(response?.location || []);
+    } catch (e) {
+      if (request === this.locationRequest) this.filterWarning = 'Číselník sbírek není dostupný. Použijte sbírky z načtených jednotek.';
+    } finally {
+      if (request === this.locationRequest) { this.filtersLoading = false; this.mergeResultOptions(); }
+    }
+  }
+
+  private mergeResultOptions(): void {
+    this.libraries = this.mergeOptions(this.libraries, this.allItems.map(item => ({code: item.libraryCode, label: item.libraryName || item.libraryCode})));
+    if (this.selectedLibrary) this.locations = this.mergeOptions(this.locations, this.allItems.filter(item => item.libraryCode === this.selectedLibrary).map(item => ({code: item.locationCode, label: item.location || item.locationCode})));
+  }
+
+  applyFilters(): void {
+    if (!this.rangeLoaded) return;
+    this.items = this.allItems.filter(item => (!this.selectedLibrary || item.libraryCode === this.selectedLibrary) && (!this.selectedLocation || item.locationCode === this.selectedLocation));
+    this.resultMessage = `Zobrazeno jednotek: ${this.items.length} z ${this.allItems.length}.`;
+    if (!this.items.length) this.resultMessage += ' Výběru neodpovídají žádné jednotky.';
+  }
+
+  get filterLabel(): string {
+    const lib = this.libraries.find(x => x.code === this.selectedLibrary)?.label || this.selectedLibrary;
+    const loc = this.locations.find(x => x.code === this.selectedLocation)?.label || this.selectedLocation;
+    return [lib, loc].filter(Boolean).join(' – ');
+  }
+
 
   pdfUrl = '';
   pdfFilename = '';
@@ -117,6 +230,7 @@ export class MainComponent {
       this.institutionName = String(config?.institutionName || '').trim();
       this.sruBaseUrl = this.resolveSruBaseUrl(this.sruUrl);
       this.configurationLoaded = true;
+      if (!this.configMode) void this.loadLibraries();
     } catch (error: any) {
       console.error('Configuration load error:', error);
       this.configurationLoaded = true;
@@ -191,14 +305,18 @@ export class MainComponent {
 
   goToMain(): void {
     window.location.hash = '';
+    if (!this.libraries.length && !this.filtersLoading) void this.loadLibraries();
   }
 
   async loadRange(): Promise<void> {
+    if (this.loading || this.creatingPdf || this.filtersLoading) return;
     this.errorMessage = '';
     this.resultMessage = '';
     this.progressMessage = '';
     this.warnings = [];
     this.items = [];
+    this.allItems = [];
+    this.rangeLoaded = false;
 
     const from = this.inventoryFrom.trim();
     const to = this.inventoryTo.trim();
@@ -222,6 +340,8 @@ export class MainComponent {
       return;
     }
 
+    const run: RangeRun = { cancel$: new Subject<void>() };
+    this.activeRun = run;
     this.loading = true;
 
     try {
@@ -230,8 +350,9 @@ export class MainComponent {
         : 'Vyhledávám rozsah v Alma Analytics…';
 
       const seeds = this.sourceMode === 'sru'
-        ? await this.loadSruSeeds(from, to)
-        : await this.loadAnalyticsSeeds(from, to);
+        ? await this.loadSruSeeds(from, to, run)
+        : await this.loadAnalyticsSeeds(from, to, run);
+      this.assertActive(run);
 
       if (seeds.length === 0) {
         this.progressMessage = '';
@@ -251,8 +372,10 @@ export class MainComponent {
         let bib = bibCache.get(seed.mmsId);
         if (!bib) {
           try {
-            bib = await this.loadBibRecord(seed.mmsId);
+            bib = await this.loadBibRecord(seed.mmsId, run);
+            this.assertActive(run);
           } catch (e: any) {
+            this.assertActive(run);
             const message = e?.message || String(e);
             this.warnings.push(
               `${seed.inventoryNumber}: nepodařilo se načíst MARC záznam – ${message}`
@@ -272,7 +395,8 @@ export class MainComponent {
 
         let itemResponse = itemResponseCache.get(seed.mmsId);
         if (!itemResponse) {
-          itemResponse = await this.loadRawItemsForMms(seed.mmsId);
+          itemResponse = await this.loadRawItemsForMms(seed.mmsId, run);
+          this.assertActive(run);
           itemResponseCache.set(seed.mmsId, itemResponse);
         }
 
@@ -320,12 +444,14 @@ export class MainComponent {
         }
 
         try {
-          const acquisition = await this.loadAcquisitionData(item.poLine);
+          const acquisition = await this.loadAcquisitionData(item.poLine, run);
+          this.assertActive(run);
           poLineCache.set(item.poLine, acquisition);
           item.acquisitionMethod = acquisition.acquisitionMethod;
           item.vendor = acquisition.vendor;
           item.invoiceNumber = acquisition.invoiceNumber;
         } catch (e: any) {
+          this.assertActive(run);
           const message = e?.message || String(e);
           this.warnings.push(
             `${item.inventoryNumber}: PO line ${item.poLine} – ${message}`
@@ -343,21 +469,37 @@ export class MainComponent {
           `${this.sourceMode === 'sru' ? 'SRU' : 'Analytics'} vrátilo ${seeds.length} vazeb, ale přes REST bylo nalezeno ${this.items.length} odpovídajících jednotek.`
         );
       }
+      this.allItems = this.items.slice();
+      this.loadedFrom = from;
+      this.loadedTo = to;
+      this.rangeLoaded = true;
+      this.mergeResultOptions();
+      this.applyFilters();
 
     } catch (e: any) {
+      if (this.activeRun !== run) return;
+      this.items = [];
+      this.allItems = [];
+      this.rangeLoaded = false;
       this.progressMessage = '';
       this.errorMessage = e?.message || String(e);
       console.error(e);
     } finally {
-      this.loading = false;
+      if (this.activeRun === run) {
+        this.activeRun = null;
+        run.cancel$.complete();
+        this.loading = false;
+      }
     }
   }
 
-  private async loadSruSeeds(from: string, to: string): Promise<AnalyticsSeed[]> {
+  private async loadSruSeeds(from: string, to: string, run: RangeRun): Promise<AnalyticsSeed[]> {
     this.sruBaseUrl = this.resolveSruBaseUrl(this.sruUrl);
     if (!this.sruInventoryIndex) {
       this.progressMessage = 'Zjišťuji SRU index pro přírůstkové číslo…';
-      this.sruInventoryIndex = await this.detectSruInventoryIndex();
+      const index = await this.detectSruInventoryIndex(run);
+      this.assertActive(run);
+      this.sruInventoryIndex = index;
     }
 
     const wantedNumbers = this.generateInventoryNumbers(from, to);
@@ -374,7 +516,8 @@ export class MainComponent {
     for (let i = 0; i < batches.length; i++) {
       this.progressMessage =
         `Vyhledávám přes SRU ${i + 1} / ${batches.length}…`;
-      const batchIds = await this.searchSruInventoryBatch(batches[i]);
+      const batchIds = await this.searchSruInventoryBatch(batches[i], run);
+      this.assertActive(run);
       batchIds.forEach(id => mmsIds.add(id));
     }
 
@@ -383,7 +526,8 @@ export class MainComponent {
     for (let i = 0; i < ids.length; i++) {
       this.progressMessage = `Ověřuji přírůstková čísla přes REST ${i + 1} / ${ids.length}…`;
       const mmsId = ids[i];
-      const response = await this.loadRawItemsForMms(mmsId);
+      const response = await this.loadRawItemsForMms(mmsId, run);
+      this.assertActive(run);
       const itemList = Array.isArray(response?.item) ? response.item : response?.item ? [response.item] : [];
       for (const item of itemList) {
         const inventoryNumber = String(item?.item_data?.inventory_number || '').trim();
@@ -394,11 +538,12 @@ export class MainComponent {
     return Array.from(seeds.values());
   }
 
-  private async detectSruInventoryIndex(): Promise<string> {
+  private async detectSruInventoryIndex(run: RangeRun): Promise<string> {
     const url = this.buildSruUrl({ version: '1.2', operation: 'explain' });
     let xmlText: string;
     try {
-      xmlText = await this.getSruText(url);
+      xmlText = await this.getSruText(url, run);
+      this.assertActive(run);
     } catch {
       throw new Error('Nelze použít Alma SRU. Zkontrolujte SRU integration profile a přístupové údaje.');
     }
@@ -441,7 +586,7 @@ export class MainComponent {
     throw new Error('V SRU Explain nebyl nalezen index pro Inventory Number.');
   }
 
-  private async searchSruInventoryBatch(patterns: string[]): Promise<string[]> {
+  private async searchSruInventoryBatch(patterns: string[], run: RangeRun): Promise<string[]> {
     // Alma's Inventory Number index supports wildcard searches with the
     // standard CQL '=' relation. Exact relation '==' is not supported
     // by this index in some Alma institutions (diagnostic 200840).
@@ -461,7 +606,8 @@ export class MainComponent {
         version: '1.2', operation: 'searchRetrieve', recordSchema: 'marcxml', query,
         startRecord: String(startRecord), maximumRecords: '100'
       });
-      const xmlText = await this.getSruText(url);
+      const xmlText = await this.getSruText(url, run);
+      this.assertActive(run);
       const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
       if (doc.getElementsByTagName('parsererror').length) throw new Error('SRU searchRetrieve nevrátil platné XML.');
       const diagnostics = Array.from(doc.getElementsByTagNameNS('*', 'diagnostic'));
@@ -497,7 +643,7 @@ export class MainComponent {
     return result;
   }
 
-  private async getSruText(url: string): Promise<string> {
+  private async getSruText(url: string, run: RangeRun): Promise<string> {
     if ((this.sruUsername && !this.sruPassword) || (!this.sruUsername && this.sruPassword)) {
       throw new Error('Pro autentizované SRU musí být vyplněno uživatelské jméno i heslo.');
     }
@@ -505,8 +651,8 @@ export class MainComponent {
       if (this.sruUsername && this.sruPassword) {
         const target = new URL(url);
         const proxyUrl = `https://api.exldevnetwork.net/proxy${target.pathname}${target.search}`;
-        const cloudAppToken = await firstValueFrom(this.eventsService.getAuthToken());
-        return await firstValueFrom(this.http.get(proxyUrl, {
+        const cloudAppToken = await this.rangeValue(run, this.eventsService.getAuthToken());
+        return await this.rangeValue(run, this.http.get(proxyUrl, {
           responseType: 'text' as const,
           headers: new HttpHeaders({
             'X-Proxy-Host': target.host,
@@ -516,7 +662,7 @@ export class MainComponent {
           })
         }));
       }
-      return await firstValueFrom(this.http.get(url, { responseType: 'text' as const }));
+      return await this.rangeValue(run, this.http.get(url, { responseType: 'text' as const }));
     } catch (e: any) {
       if (e?.status === 401 || e?.status === 403 || e?.status === 407) {
         throw new Error('SRU odmítlo přihlášení. Zkontrolujte uživatelské jméno a heslo.');
@@ -564,7 +710,8 @@ export class MainComponent {
 
   private async loadAnalyticsSeeds(
     from: string,
-    to: string
+    to: string,
+    run: RangeRun
   ): Promise<AnalyticsSeed[]> {
 
     const filter =
@@ -587,7 +734,7 @@ export class MainComponent {
       '&limit=1000' +
       '&col_names=true';
 
-    const response: any = await firstValueFrom(
+    const response: any = await this.rangeValue(run, 
       this.restService.call<any>({
         url,
         headers: {
@@ -736,12 +883,12 @@ export class MainComponent {
     return String(value).trim();
   }
 
-  private async loadBibRecord(mmsId: string): Promise<BibRecord> {
+  private async loadBibRecord(mmsId: string, run: RangeRun): Promise<BibRecord> {
     const url =
       `/almaws/v1/bibs/${encodeURIComponent(mmsId)}` +
       '?view=full&format=xml';
 
-    const response: any = await firstValueFrom(
+    const response: any = await this.rangeValue(run, 
       this.restService.call<any>({
         url,
         headers: {
@@ -854,7 +1001,7 @@ export class MainComponent {
     bib: BibRecord,
     response: any
   ): void {
-    const itemList = response?.item || [];
+    const itemList = Array.isArray(response?.item) ? response.item : response?.item ? [response.item] : [];
 
     for (const item of itemList) {
       const itemData = item?.item_data || {};
@@ -876,7 +1023,8 @@ export class MainComponent {
       const location =
         itemData.location?.desc ||
         itemData.location?.value ||
-        '';
+        holdingData.location?.desc ||
+        this.code(holdingData.location);
 
       const materialType =
         itemData.physical_material_type?.value ||
@@ -887,6 +1035,9 @@ export class MainComponent {
 
       this.items.push({
         inventoryNumber,
+        libraryCode: this.code(itemData.library || holdingData.library),
+        libraryName: String(itemData.library?.desc || holdingData.library?.desc || this.code(itemData.library || holdingData.library)),
+        locationCode: this.code(itemData.location || holdingData.location),
         callNumber: String(callNumber),
         location: String(location),
         mmsId: String(bibData.mms_id || seed.mmsId),
@@ -916,19 +1067,20 @@ export class MainComponent {
     );
   }
 
-  private async loadRawItemsForMms(mmsId: string): Promise<any> {
+  private async loadRawItemsForMms(mmsId: string, run: RangeRun): Promise<any> {
     const url =
       `/almaws/v1/bibs/${mmsId}` +
       `/holdings/ALL/items` +
       `?limit=100&format=json`;
 
-    return await firstValueFrom(
+    return await this.rangeValue(run, 
       this.restService.call<any>(url)
     );
   }
 
   private async loadAcquisitionData(
-    poLine: string
+    poLine: string,
+    run: RangeRun
   ): Promise<{
     acquisitionMethod: string;
     vendor: string;
@@ -937,7 +1089,7 @@ export class MainComponent {
     const poUrl =
       `/almaws/v1/acq/po-lines/${encodeURIComponent(poLine)}?format=json`;
 
-    const po: any = await firstValueFrom(
+    const po: any = await this.rangeValue(run, 
       this.restService.call<any>(poUrl)
     );
 
@@ -960,7 +1112,7 @@ export class MainComponent {
         `?q=${encodeURIComponent(q)}` +
         `&limit=100&format=json`;
 
-      const invoiceResponse: any = await firstValueFrom(
+      const invoiceResponse: any = await this.rangeValue(run, 
         this.restService.call<any>(invoiceUrl)
       );
 
@@ -975,6 +1127,7 @@ export class MainComponent {
 
       invoiceNumber = numbers.join(', ');
     } catch (e) {
+      this.assertActive(run);
       console.warn(`Nepodařilo se načíst fakturu pro PO line ${poLine}`, e);
     }
 
@@ -1329,7 +1482,8 @@ ${pagesHtml}
             ${this.institutionName ? `<div class="pdf-institution">${this.escapeHtml(this.institutionName)}</div>` : ''}
           </div>
           <div class="pdf-meta">
-            <div>${this.escapeHtml(this.inventoryFrom)} - ${this.escapeHtml(this.inventoryTo)}</div>
+            <div>${this.escapeHtml(this.loadedFrom)} - ${this.escapeHtml(this.loadedTo)}</div>
+            ${this.filterLabel ? `<div>${this.escapeHtml(this.filterLabel)}</div>` : ''}
             <div>Strana ${pageNumber} / ${pageCount}</div>
           </div>
         </div>
@@ -1412,7 +1566,8 @@ ${pagesHtml}
             ${this.institutionName ? `<div class="pdf-institution">${this.escapeHtml(this.institutionName)}</div>` : ''}
           </div>
           <div class="pdf-meta">
-            <div>${this.escapeHtml(this.inventoryFrom)} - ${this.escapeHtml(this.inventoryTo)}</div>
+            <div>${this.escapeHtml(this.loadedFrom)} - ${this.escapeHtml(this.loadedTo)}</div>
+            ${this.filterLabel ? `<div>${this.escapeHtml(this.filterLabel)}</div>` : ''}
             <div>Strana ${pageNumber} / ${pageCount}</div>
           </div>
         </div>

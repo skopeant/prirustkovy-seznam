@@ -1,3 +1,17 @@
+## 2.6.1
+
+- Location selectors show the location code in parentheses.
+- Added cancellation of range loading with immediate restart; cancelled requests cannot update the new run.
+- Dependency files are updated separately in the tested local installation.
+
+## 2.6.0
+
+- Added optional library and physical location filters before and after loading a range.
+- Filters use Alma codes; location choices depend on the selected library.
+- Loaded results are retained in memory; changing filters does not repeat item, SRU or Analytics retrieval.
+- Configuration API failures fall back to options from loaded items.
+- Print output uses the loaded range and selected filters in both orientations.
+
 ## 2.5.0
 
 - Added a selectable source: **SRU** or **Alma Analytics**.
