@@ -190,3 +190,8 @@
 .source-switch { display:flex; gap:18px; flex-wrap:wrap; margin-top:6px; }
 .source-switch label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
 .source-info { margin:12px 0; font-size:13px; }
+
+.field select { box-sizing: border-box; width: 100%; padding: 9px 10px; font-size: 15px; }
+.filters-row { margin-top: 0; }
+.filters-row .field { margin-bottom: 4px; }
+.field-help + .print-format { margin-top: 12px; }
